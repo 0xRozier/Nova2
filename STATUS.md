@@ -5,7 +5,7 @@
 ## Où nous en sommes
 
 - **Objectif** : miner la compétition nanobodies sur NOVA. On teste des stratégies hors-ligne (miroir fidèle du validateur) et on ne s'inscrit qu'une fois un miner compétitif en main.
-- **2026-12-08** : dépôt passé en public par Romain, jeton d'accès mis à jour avec le droit d'écriture sur Nova2, et contenu publicé sur `main` (STATUS, pipeline, ledger 0001-0010, référence cAbLys3@). La branche GitHub part du contenu actuel ; l'historique git complete reste sur la machine de travail.
+- **2026-12-08** : dépôt passé en public par Romain, jeton d'accès mis à jour avec le droit d'écriture sur Nova2, et contenu publié sur `main` (STATUS, pipeline, ledger 0001-0011, référence cAbLys3). La branche GitHub part du contenu actuel ; l'historique git complet reste sur la machine de travail.
 - **Ce qui tient** : le ledger d'expériences 0001-0008 (baseline, sweep epochs 0-999, trois runs de boucle stratégique seeds 0/1/42), la vérité repo `metanova-labs/nova` @ `888e7e4` re-confirmée le 2026-12-07, et les licences clarifiées (miroir de comportement uniquement, jamais de copie de code NOVA ; IgFold écarté, substitut BSD).
 - **Ce qui est perdu** : la machine de travail a été effacée trois fois. `runner.py`, `strategies.py`, `test_checks.py`, `sample_input.txt` et l'artifact du sweep epochs sont à reconstruire. Le plan d'exécution complet est publié (page « NOVA sweep: état après la 3e panne, rebuild prêt ») : plus rien à dériver, tout est spécifié.
 
@@ -16,7 +16,7 @@
 | `pipeline/checks.py` | Miroir hors-ligne des 10 checks du validateur (ordre identique), survivant de la 3e panne (commit 144f693). |
 | `pipeline/thresholds.py` | Tous les seuils, épinglés ligne par ligne sur `config.yaml` @ `888e7e4`. |
 | `reference/cablys3_pdb_sequences.fasta` | Séquences PDB cAbLys3 (1JTO, 1JTP, 1JTT, 1MEL, 1XFP chaîne A), vérifiées RCSB le 2026-12-07 ; 1ZMY exclu (cAbBCII-10). |
-| `ledger/experiment-ledger.csv` | Ledger 0001-0010 : chique run scoré avec seeds, checks, score, décision. |
+| `ledger/experiment-ledger.csv` | Ledger 0001-0011 : chaque run scoré avec seeds, checks, score, décision. |
 | `ledger/README.md` | Schéma du ledger et règle d'append-only. |
 
 ## Résultats déjà acquis (ledger)
