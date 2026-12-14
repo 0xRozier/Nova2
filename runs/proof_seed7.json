@@ -1,0 +1,130 @@
+{
+  "epoch": {
+    "allowed_reaction": [
+      "rxn:15",
+      "rxn:21",
+      "rxn:30"
+    ],
+    "allowed_v": "IGHV3-74",
+    "allowed_cdr3_length": 9,
+    "seed": 7,
+    "source": "seed"
+  },
+  "sequences": [
+    {
+      "sequence": "DVQLQASGGGSVQAGGSLRLSCAASGYTIGPYCMGWFRQAPGKEREGVAAINMGGGITYYADSVKGRFTISQDNAKNTVYLLMNSLEPEDTAIYYCAADSTIYASYYECGHGLSTGGYGYDSWGQGTQVTVSSGRYPYDVPDYGSGRA",
+      "verdict": "PASS*",
+      "checks": [
+        {
+          "name": "length",
+          "status": "PASS",
+          "detail": "length 148 in [90, 150]"
+        },
+        {
+          "name": "alphabet",
+          "status": "PASS",
+          "detail": "all residues in ACDEFGHIKLMNPQRSTVWY"
+        },
+        {
+          "name": "homopolymer",
+          "status": "PASS",
+          "detail": "max run 3 (reject if > 6)"
+        },
+        {
+          "name": "di_repeat_pairs",
+          "status": "PASS",
+          "detail": "2 distinct repeated adjacent pairs (reject if > 4)"
+        },
+        {
+          "name": "signal_peptide",
+          "status": "PASS",
+          "detail": "no signal-peptide-like hydrophobic stretch in first 30 aa"
+        },
+        {
+          "name": "chain_extraction",
+          "status": "SKIP",
+          "detail": "offline env without abnumber; chain tier not evaluable"
+        },
+        {
+          "name": "vhh_hallmarks",
+          "status": "SKIP",
+          "detail": "needs abnumber IMGT numbering"
+        },
+        {
+          "name": "canonical_cysteines",
+          "status": "SKIP",
+          "detail": "needs abnumber IMGT numbering"
+        },
+        {
+          "name": "cdr3_length",
+          "status": "SKIP",
+          "detail": "needs abnumber CDR3 extraction"
+        },
+        {
+          "name": "similarity",
+          "status": "SKIP",
+          "detail": "needs metanano index of top sequences"
+        },
+        {
+          "name": "germline_identity",
+          "status": "SKIP",
+          "detail": "needs classic ANARCI + HMMER (allowed_v='IGHV3-74' not verifiable offline)"
+        },
+        {
+          "name": "developability",
+          "status": "SKIP",
+          "detail": "needs TNP developability service"
+        },
+        {
+          "name": "psh_strict",
+          "status": "SKIP",
+          "detail": "needs structure model (threshold 89)"
+        },
+        {
+          "name": "aggrescan",
+          "status": "SKIP",
+          "detail": "needs aggrescan3d service"
+        },
+        {
+          "name": "historical_uniqueness",
+          "status": "SKIP",
+          "detail": "needs subnet history"
+        }
+      ],
+      "failures": [],
+      "skips": [
+        "chain_extraction",
+        "vhh_hallmarks",
+        "canonical_cysteines",
+        "cdr3_length",
+        "similarity",
+        "germline_identity",
+        "developability",
+        "psh_strict",
+        "aggrescan",
+        "historical_uniqueness"
+      ]
+    },
+    {
+      "sequence": "DVQLQASGGGSVQAGGSLRLSCAASGYTIGPYCMGWFRQAPGKEREGVAAINMGGGITYYADSVKGRFTISQDNAKNTVYLLMNSLEPEDTAIYYCAADSTIYASYYECGHGLSTGGYGYDSWGQGTQVTVSSGRYPYDVPDYGSGRAB",
+      "verdict": "FAIL",
+      "checks": [
+        {
+          "name": "length",
+          "status": "PASS",
+          "detail": "length 149 in [90, 150]"
+        },
+        {
+          "name": "alphabet",
+          "status": "FAIL",
+          "detail": "non-standard residues: B"
+        }
+      ],
+      "failures": [
+        "alphabet"
+      ],
+      "skips": []
+    }
+  ],
+  "any_fail": true
+}

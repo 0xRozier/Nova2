@@ -1,0 +1,22 @@
+epoch seed=7 (seed) allowed_v=IGHV3-74 cdr3_len=9 rxns=['rxn:15', 'rxn:21', 'rxn:30']
+
+PASS*  DVQLQASGGGSVQAGGSLRLSCAASGYTIGPYCMGWFRQA...
+  PASS  length                 length 148 in [90, 150]
+  PASS  alphabet               all residues in ACDEFGHIKLMNPQRSTVWY
+  PASS  homopolymer            max run 3 (reject if > 6)
+  PASS  di_repeat_pairs        2 distinct repeated adjacent pairs (reject if > 4)
+  PASS  signal_peptide         no signal-peptide-like hydrophobic stretch in first 30 aa
+  SKIP  chain_extraction       offline env without abnumber; chain tier not evaluable
+  SKIP  vhh_hallmarks          needs abnumber IMGT numbering
+  SKIP  canonical_cysteines    needs abnumber IMGT numbering
+  SKIP  cdr3_length            needs abnumber CDR3 extraction
+  SKIP  similarity             needs metanano index of top sequences
+  SKIP  germline_identity      needs classic ANARCI + HMMER (allowed_v='IGHV3-74' not verifiable offline)
+  SKIP  developability         needs TNP developability service
+  SKIP  psh_strict             needs structure model (threshold 89)
+  SKIP  aggrescan              needs aggrescan3d service
+  SKIP  historical_uniqueness  needs subnet history
+
+ FAIL  DVQLQASGGGSVQAGGSLRLSCAASGYTIGPYCMGWFRQA...
+  PASS  length                 length 149 in [90, 150]
+  FAIL  alphabet               non-standard residues: B

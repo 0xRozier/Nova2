@@ -1,2 +1,4 @@
 install.log
 install2.log
+__pycache__/
+*.pyc
