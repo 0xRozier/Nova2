@@ -1,8 +1,8 @@
 """Offline mirror of the NOVA validator's nanobody checks.
 
-Every rule and threshold comes from thresholds.py, which is pinned line by line
-to /workspace/nova/config/config.yaml and utils/constants.py (branch main,
-2026-12-06). Nothing here invents a number.
+Every rule and threshold comes from thresholds.py, pinned to the NOVA repo
+(metanova-labs/nova @ 888e7e4). Nothing here invents a number; NOVA behavior is
+mirrored from its config and observed behavior, never copied.
 
 Check order mirrors neurons/validator/nanobody_validity.py:
   1. length            (min 90, max 150)
@@ -10,15 +10,19 @@ Check order mirrors neurons/validator/nanobody_validity.py:
   3. homopolymer run   (max run > 6 rejects)
   4. di-repeat pairs   (more than 4 distinct adjacent pair types rejects)
   5. signal peptide    (>= 8 hydrophobic of AILMFWV in any 12-aa window, first 30 aa)
-  6. CDR3 length       (must equal the epoch's allowed length, 5..23)
-  7. similarity        (metanano vs top sequences, <= 0.95; needs deps, offline = skip)
-  8. VHH hallmarks     (H49 in {E,Q} and H50 == R, IMGT numbering via abnumber)
-  9. germline identity (ANARCI V>=82 / J>=86; needs ANARCI, offline = skip)
- 10. developability    (TNP surface hydrophobic patches > 89 rejects; needs deps)
+  6. chain extraction  (abnumber Chain, use_anarcii=True; failure = FAIL)
+  7. VHH hallmarks     (classify_chain mirror: type H, scheme imgt, H49/H50)
+  8. canonical cysteines (H23 == C and H104 == C)
+  9. CDR3 length       (single int, != the epoch's allowed length rejects)
+Then honest skips for what needs deps we do not run offline:
+  similarity, germline_identity, developability, psh_strict, aggrescan,
+  historical_uniqueness.
+A SKIP is never a PASS: SequenceReport.passed is strict.
 """
 
 from __future__ import annotations
 
+import random
 import re
 from dataclasses import dataclass, field
 
@@ -27,12 +31,20 @@ try:  # works both as a package and as a plain script run from pipeline/
 except ImportError:  # pragma: no cover
     import thresholds as T
 
+PASS = "PASS"
+FAIL = "FAIL"
+SKIP = "SKIP"
+
 
 @dataclass
 class CheckResult:
     name: str
-    passed: bool
+    status: str  # PASS / FAIL / SKIP
     detail: str
+
+    @property
+    def passed(self) -> bool:
+        return self.status == PASS
 
 
 @dataclass
@@ -43,11 +55,23 @@ class SequenceReport:
 
     @property
     def passed(self) -> bool:
-        return all(c.passed for c in self.checks)
+        """Strict: every check must be PASS. A SKIP is not a pass."""
+        return all(c.status == PASS for c in self.checks)
 
     @property
     def failures(self) -> list[str]:
-        return [c.name for c in self.checks if not c.passed]
+        return [c.name for c in self.checks if c.status == FAIL]
+
+    @property
+    def skips(self) -> list[str]:
+        return [c.name for c in self.checks if c.status == SKIP]
+
+    @property
+    def verdict(self) -> str:
+        """FAIL on any failure; PASS* when clean but some checks were skipped."""
+        if self.failures:
+            return FAIL
+        return "PASS*" if self.skips else PASS
 
 
 # --- exact mirrors of utils/nanobodies.py ------------------------------------
@@ -132,141 +156,247 @@ def has_plausible_cys_pair(seq: str, min_sep: int, max_sep: int) -> bool:
     return False
 
 
-# --- challenge seeding (mirror of utils/challenge.py) -------------------------
+# --- chain building (abnumber, offline anarcii path) --------------------------
 
-def allowed_cdr3_lengths_for_seed(seed: int) -> list[int]:
-    """The epoch seeds one allowed CDR3 length from range(min, max+1).
+def abnumber_available() -> bool:
+    try:
+        import abnumber  # noqa: F401
+        return True
+    except ImportError:
+        return False
 
-    utils/challenge.py picks allowed_cdr3_length with the block-hash seed; with
-    a fixed seed we get identical challenge conditions every run, which is what
-    makes strategy A vs strategy B comparisons fair.
+
+def build_chain(seq: str):
+    """Chain(seq, scheme="imgt", cdr_definition="imgt", use_anarcii=True).
+
+    The repo builds with use_anarcii=False (classic ANARCI + HMMER, unavailable
+    offline here); the anarcii path is the documented, verified difference.
+    Returns None on any build failure - the validator treats an unbuildable
+    chain as a rejection, so the mirror reports FAIL, never a skip.
     """
+    try:
+        from abnumber import Chain
+    except ImportError:
+        return None
+    try:
+        return Chain(seq, scheme="imgt", cdr_definition="imgt", use_anarcii=True)
+    except Exception:
+        return None
+
+
+def get_chain(seq: str, deps: dict):
+    """Prebuilt chain from deps["chains"] if listed, else auto-build.
+
+    deps["chains"] maps sequence -> Chain or None (None = build failed).
+    A sequence absent from the map is built here when abnumber exists;
+    returns the sentinel string "no-abnumber" when the env cannot build.
+    """
+    prebuilt = deps.get("chains")
+    if isinstance(prebuilt, dict) and seq in prebuilt:
+        return prebuilt[seq]
+    if abnumber_available():
+        return build_chain(seq)
+    return "no-abnumber"
+
+
+def classify_chain(chain, enforce_hallmarks: bool = True) -> str:
+    """Mirror of utils/nanobodies.py classify_chain (via nanobody_validity.py:182).
+
+    chain_type != "H" -> not VHH; scheme != "imgt" -> not VHH; KeyError reading
+    H49/H50 -> not VHH; else VHH iff H49 in {E,Q} and H50 == R (when enforced).
+    """
+    if getattr(chain, "chain_type", None) != "H":
+        return "not_VHH"
+    if getattr(chain, "scheme", None) != "imgt":
+        return "not_VHH"
+    try:
+        h49 = chain["H49"]
+        h50 = chain["H50"]
+    except KeyError:
+        return "not_VHH"
+    if enforce_hallmarks and not (h49 in {"E", "Q"} and h50 == "R"):
+        return "not_VHH"
+    return "VHH"
+
+
+# --- challenge seeding (mirror of utils/challenge.py @ 888e7e4) ----------------
+
+def allowed_reactions_for_seed(seed: int) -> list[str]:
+    """One rxn per group when random_valid_reaction + rxn_group_filtering.
+
+    utils/challenge.py:76-103: with both flags on, allowed_reaction is a list,
+    one "rxn:{group[seed % len(group)]}" per rxn_groups entry. With the flags
+    off, a single "rxn:{seed % total_reactions + 1}".
+    """
+    if T.RANDOM_VALID_REACTION and T.RXN_GROUP_FILTERING:
+        return [f"rxn:{group[seed % len(group)]}" for group in T.RXN_GROUPS]
+    return [f"rxn:{seed % T.TOTAL_REACTIONS + 1}"]
+
+
+def allowed_v_category_for_seed(seed: int) -> str:
+    """Epoch's V-neighborhood category: rng.choice(list(v_categories.keys()))."""
     rng = random.Random(seed)
-    return [rng.randrange(T.CDR3_LENGTH_MIN, T.CDR3_LENGTH_MAX + 1)]
+    return rng.choice(list(T.V_NEIGHBORHOOD_CATEGORIES.keys()))
 
 
-def allowed_v_for_seed(seed: int) -> list[str]:
-    """The epoch seeds one V-neighborhood category (V1..V4)."""
+def allowed_v_gene_for_seed(seed: int) -> str:
+    """Category draw, then gene draw (rng.choice(genes) if len > 1 else genes[0])."""
     rng = random.Random(seed)
-    cats = sorted(T.V_NEIGHBORHOOD_CATEGORIES)
-    return [rng.choice(cats)]
+    cat = rng.choice(list(T.V_NEIGHBORHOOD_CATEGORIES.keys()))
+    genes = T.V_NEIGHBORHOOD_CATEGORIES[cat]
+    return rng.choice(genes) if len(genes) > 1 else genes[0]
 
 
-import random  # noqa: E402  (kept late so the mirrors above read first)
+def allowed_cdr3_length_for_seed(seed: int) -> int:
+    """Category draw, gene draw, then rng.choice(list(range(5, 24)))."""
+    rng = random.Random(seed)
+    cat = rng.choice(list(T.V_NEIGHBORHOOD_CATEGORIES.keys()))
+    genes = T.V_NEIGHBORHOOD_CATEGORIES[cat]
+    if len(genes) > 1:
+        rng.choice(genes)
+    return rng.choice(list(range(T.CDR3_LENGTH_MIN, T.CDR3_LENGTH_MAX + 1)))
 
+
+def seed_from_block_hash(block_hash: str) -> int:
+    """utils/challenge.py:40-51 - int(block_hash[2:], 16), 0x prefix required."""
+    if not block_hash.startswith("0x"):
+        raise ValueError("block hash must start with 0x")
+    return int(block_hash[2:], 16)
+
+
+def challenge_params_for_seed(seed: int) -> dict:
+    """One RNG, pinned draw order: category -> gene -> CDR3 length."""
+    rng = random.Random(seed)
+    cat = rng.choice(list(T.V_NEIGHBORHOOD_CATEGORIES.keys()))
+    genes = T.V_NEIGHBORHOOD_CATEGORIES[cat]
+    gene = rng.choice(genes) if len(genes) > 1 else genes[0]
+    cdr3 = rng.choice(list(range(T.CDR3_LENGTH_MIN, T.CDR3_LENGTH_MAX + 1)))
+    return {
+        "allowed_reaction": allowed_reactions_for_seed(seed),
+        "allowed_v": gene,
+        "allowed_cdr3_length": cdr3,
+    }
+
+
+# --- the checks ----------------------------------------------------------------
 
 def check_sequence(
     seq: str,
-    allowed_v: list[str] | None = None,
-    allowed_cdr3_length: list[int] | None = None,
+    allowed_v: str | None = None,
+    allowed_cdr3_length: int | None = None,
     deps: dict | None = None,
 ) -> SequenceReport:
     """Run every offline-checkable rule in the validator's order.
 
-    deps: optional dict with prebuilt heavy services, e.g.
-      {"chains": {seq: abnumber.Chain}, "metanano_engine": ..., "anarci": ...}
-    Missing deps mark those checks SKIPPED (passed=True, reason recorded), so
-    the report never claims a PASS the real validator might not give.
+    deps: optional dict with prebuilt chains, e.g. {"chains": {seq: Chain}}.
+    Checks that need services we do not run offline come back SKIP with a
+    reason; a SKIP never reads as a pass (SequenceReport.passed is strict).
     """
     deps = deps or {}
     report = SequenceReport(raw=seq, normalized=normalize_seq(seq))
     s = report.normalized
 
-    def add(name, passed, detail):
-        report.checks.append(CheckResult(name, bool(passed), detail))
+    def add(name, status, detail):
+        report.checks.append(CheckResult(name, status, detail))
 
     # 1. length
     if len(s) < T.MIN_SEQUENCE_LENGTH:
-        add("length", False, f"length {len(s)} < {T.MIN_SEQUENCE_LENGTH}")
+        add("length", FAIL, f"length {len(s)} < {T.MIN_SEQUENCE_LENGTH}")
     elif len(s) > T.MAX_SEQUENCE_LENGTH:
-        add("length", False, f"length {len(s)} > {T.MAX_SEQUENCE_LENGTH}")
+        add("length", FAIL, f"length {len(s)} > {T.MAX_SEQUENCE_LENGTH}")
     else:
-        add("length", True, f"length {len(s)} in [{T.MIN_SEQUENCE_LENGTH}, {T.MAX_SEQUENCE_LENGTH}]")
+        add("length", PASS, f"length {len(s)} in [{T.MIN_SEQUENCE_LENGTH}, {T.MAX_SEQUENCE_LENGTH}]")
 
     # 2. alphabet
     bad = sorted(set(s) - T.ALLOWED_AAS)
     if bad:
-        add("alphabet", False, f"non-standard residues: {''.join(bad)}")
+        add("alphabet", FAIL, f"non-standard residues: {''.join(bad)}")
     else:
-        add("alphabet", True, "all residues in ACDEFGHIKLMNPQRSTVWY")
+        add("alphabet", PASS, "all residues in ACDEFGHIKLMNPQRSTVWY")
 
     # short-circuit: the validator's later checks assume a plausible framework
-    if not all(c.passed for c in report.checks):
+    if any(c.status == FAIL for c in report.checks):
         return report
 
     # 3. homopolymer run
     run = max_run_length(s)
-    add("homopolymer", run <= T.MAX_HOMOPOLYMER_RUN,
+    add("homopolymer", PASS if run <= T.MAX_HOMOPOLYMER_RUN else FAIL,
         f"max run {run} (reject if > {T.MAX_HOMOPOLYMER_RUN})")
 
     # 4. di-repeat pairs
     pairs = max_di_repeat_pairs(s)
-    add("di_repeat_pairs", pairs <= T.MAX_DI_REPEAT_PAIRS,
+    add("di_repeat_pairs", PASS if pairs <= T.MAX_DI_REPEAT_PAIRS else FAIL,
         f"{pairs} distinct repeated adjacent pairs (reject if > {T.MAX_DI_REPEAT_PAIRS})")
 
     # 5. signal peptide
     sp = looks_like_signal_peptide(s)
-    add("signal_peptide", not sp,
+    add("signal_peptide", FAIL if sp else PASS,
         "hydrophobic stretch in first 30 aa looks like a signal peptide" if sp
         else "no signal-peptide-like hydrophobic stretch in first 30 aa")
 
-    # 6. CDR3 length vs the epoch's allowed length
-    if allowed_cdr3_length:
-        chains = deps.get("chains", {}).get(seq)
-        cdr3_len = None
-        if chains is not None and getattr(chains, "cdr3", None):
-            cdr3_len = len(chains.cdr3)
+    # 6-9. chain-tier checks, one chain build shared by all of them
+    chain = get_chain(s, deps)
+    if chain == "no-abnumber":
+        add("chain_extraction", SKIP, "offline env without abnumber; chain tier not evaluable")
+        add("vhh_hallmarks", SKIP, "needs abnumber IMGT numbering")
+        add("canonical_cysteines", SKIP, "needs abnumber IMGT numbering")
+        add("cdr3_length", SKIP, "needs abnumber CDR3 extraction")
+    elif chain is None:
+        add("chain_extraction", FAIL, "chain build failed (validator rejects unbuildable chains)")
+        add("vhh_hallmarks", SKIP, "not evaluable: chain extraction failed")
+        add("canonical_cysteines", SKIP, "not evaluable: chain extraction failed")
+        add("cdr3_length", SKIP, "not evaluable: chain extraction failed")
+    else:
+        add("chain_extraction", PASS, "abnumber Chain built (imgt/imgt, use_anarcii=True)")
+
+        # 7. VHH hallmarks, full classify_chain mirror
+        verdict = classify_chain(chain, enforce_hallmarks=T.ENFORCE_VHH_HALLMARKS)
+        try:
+            h49, h50 = chain["H49"], chain["H50"]
+            pos = f"H49={h49} H50={h50} (need H49 in E/Q and H50=R)"
+        except KeyError as e:
+            pos = f"position missing: {e}"
+        add("vhh_hallmarks", PASS if verdict == "VHH" else FAIL, pos)
+
+        # 8. canonical cysteines
+        try:
+            c23, c104 = chain["H23"], chain["H104"]
+            ok = c23 == "C" and c104 == "C"
+            add("canonical_cysteines", PASS if ok else FAIL,
+                f"H23={c23} H104={c104} (need C/C)")
+        except KeyError as e:
+            add("canonical_cysteines", FAIL, f"position missing: {e}")
+
+        # 9. CDR3 length: single int, != rejects (nanobody_validity.py:200)
+        cdr3 = getattr(chain, "cdr3_seq", None) or getattr(chain, "cdr3", None)
+        if allowed_cdr3_length is None:
+            add("cdr3_length", SKIP, "no allowed_cdr3_length set this epoch (check inactive)")
+        elif not cdr3:
+            add("cdr3_length", FAIL, "CDR3 not extractable (validator would reject)")
+        elif len(cdr3) != allowed_cdr3_length:
+            add("cdr3_length", FAIL,
+                f"CDR3 length {len(cdr3)} != allowed {allowed_cdr3_length}")
         else:
-            # offline fallback: longest stretch between the conserved Cys and
-            # the conserved WGQG / WGXG motif is a decent CDR3 proxy
-            m = re.search(r"C[A]{0,1}[^W]*?(?:W|Y)[A-Za-z]*$", s[: s.find("WGQ") if "WGQ" in s else len(s)])
-            cdr3_len = None
-        if cdr3_len is None:
-            add("cdr3_length", True, "SKIPPED: CDR3 not extracted (needs abnumber)")
-        elif cdr3_len in allowed_cdr3_length:
-            add("cdr3_length", True, f"CDR3 length {cdr3_len} is allowed {allowed_cdr3_length}")
-        else:
-            add("cdr3_length", False, f"CDR3 length {cdr3_len} not in allowed {allowed_cdr3_length}")
-    else:
-        add("cdr3_length", True, "no allowed_cdr3_length set this epoch (check inactive)")
+            add("cdr3_length", PASS, f"CDR3 length {len(cdr3)} == allowed {allowed_cdr3_length}")
 
-    # 7. similarity (metanano vs top sequences) - heavy dep
-    if deps.get("metanano_engine"):
-        add("similarity", True, "metanano engine provided (scoring handled upstream)")
-    else:
-        add("similarity", True, "SKIPPED offline: needs metanano index of top sequences")
-
-    # 8. VHH hallmarks (H49 in {E,Q}, H50 == R) - needs abnumber numbering
-    chains = deps.get("chains", {}).get(seq)
-    if chains is not None:
-        numbering = getattr(chains, "numbering", {}) or {}
-        h49 = numbering.get("49")
-        h50 = numbering.get("50")
-        ok = (h49 in {"E", "Q"}) and (h50 == "R")
-        add("vhh_hallmarks", ok,
-            f"H49={h49} H50={h50} (need H49 in E/Q and H50=R)")
-    else:
-        add("vhh_hallmarks", True, "SKIPPED offline: needs abnumber IMGT numbering")
-
-    # 9. germline identity - needs ANARCI
-    if deps.get("anarci"):
-        add("germline_identity", True, "ANARCI provided (identity scored upstream)")
-    else:
-        add("germline_identity", True, "SKIPPED offline: needs ANARCI")
-
-    # 10. developability (TNP surface hydrophobic patches > 89 rejects) - heavy dep
-    if deps.get("developability"):
-        add("developability", True, "TNP service provided (scored upstream)")
-    else:
-        add("developability", True, "SKIPPED offline: needs TNP developability service")
+    # allowed_v (gene) is verified by germline identity, which needs classic
+    # ANARCI + HMMER: honest skip offline.
+    add("similarity", SKIP, "needs metanano index of top sequences")
+    add("germline_identity", SKIP,
+        f"needs classic ANARCI + HMMER (allowed_v={allowed_v!r} not verifiable offline)"
+        if allowed_v else "needs classic ANARCI + HMMER")
+    add("developability", SKIP, "needs TNP developability service")
+    add("psh_strict", SKIP, f"needs structure model (threshold {T.PSH_STRICT_REJECTION_THRESHOLD})")
+    add("aggrescan", SKIP, "needs aggrescan3d service")
+    add("historical_uniqueness", SKIP, "needs subnet history")
 
     return report
 
 
 def evaluate(
     sequences: list[str],
-    allowed_v: list[str] | None = None,
-    allowed_cdr3_length: list[int] | None = None,
+    allowed_v: str | None = None,
+    allowed_cdr3_length: int | None = None,
     deps: dict | None = None,
 ) -> list[SequenceReport]:
     return [check_sequence(s, allowed_v, allowed_cdr3_length, deps) for s in sequences]

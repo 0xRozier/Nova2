@@ -36,6 +36,16 @@ CDR3_LENGTH_MAX = 23
 NANOBODY_TARGET = "P05231"
 NANOBODY_CLIP_INTERVAL = (27, 212)  # clips the TARGET protein, not submitted sequences
 
+# --- challenge seeding (utils/challenge.py @ 888e7e4, config.yaml L74-75) -----
+RANDOM_VALID_REACTION = True   # config.yaml: random_valid_reaction
+RXN_GROUP_FILTERING = True     # config.yaml: rxn_group_filtering
+RXN_GROUPS = [
+    [2, 3, 4, 5, 6, 11, 13, 15, 20, 23, 27, 29, 33, 44],
+    [1, 7, 8, 9, 12, 14, 19, 21, 22, 28, 41, 42],
+    [10, 16, 17, 18, 24, 25, 26, 30, 31, 32, 34, 35, 36, 37, 38, 39, 40, 43],
+]
+TOTAL_REACTIONS = 44           # random-off path: rxn:{seed % 44 + 1}
+
 # --- utils/constants.py -------------------------------------------------------
 ALLOWED_AAS = frozenset("ACDEFGHIKLMNPQRSTVWY")
 HYDROPHOBIC = frozenset("AILMFWV")
